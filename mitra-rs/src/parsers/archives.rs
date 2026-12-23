@@ -225,7 +225,7 @@ impl FormatParser for ZipParser {
         parasite_id: SourceId,
         parasite_fmt: &dyn FormatParser,
         _sources: &Sources,
-        _opts: &BuildOptions,
+        opts: &BuildOptions,
         p_off: u64,
         p_len: u64,
     ) -> io::Result<Option<Plan>> {
@@ -253,7 +253,11 @@ impl FormatParser for ZipParser {
         }
 
         // Compute streaming IEEE CRC-32 over the parasite in O(1) RAM!
-        let crc32 = parasite.crc32_range(actual_off, actual_len)?;
+        let crc32 = parasite.crc32_range_with_progress(
+            actual_off,
+            actual_len,
+            if opts.progress { Some("ZIP CRC32") } else { None },
+        )?;
 
         // Invariant DOS timestamp: 1981-02-03 04:05:06 (matching mitra.py zip_.py!)
         let dos_time: u16 = (4 << 11) | (5 << 5) | (6 / 2);

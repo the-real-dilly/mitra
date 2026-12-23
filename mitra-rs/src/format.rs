@@ -16,6 +16,8 @@ pub struct BuildOptions {
     pub overlap_threshold: u64,
     pub jpeg_overlap_bytes: u8, // 4, 5, or 6 (default 4, matching mitra.py)
     pub chunked: bool,
+    pub progress: bool,
+    pub verify: bool,
     pub pad_bytes: u64,
     pub out_dir: std::path::PathBuf,
     pub split_dir: std::path::PathBuf,
@@ -34,6 +36,8 @@ impl Default for BuildOptions {
             overlap_threshold: 6,
             jpeg_overlap_bytes: 4,
             chunked: false,
+            progress: false,
+            verify: false,
             pad_bytes: 0,
             out_dir: std::path::PathBuf::new(),
             split_dir: std::path::PathBuf::new(),

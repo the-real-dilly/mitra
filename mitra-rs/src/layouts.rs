@@ -107,9 +107,9 @@ fn finalize_plan(
 ) -> io::Result<GeneratedPolyglot> {
     hit(opts, host_type, guest_type);
     if opts.split && !plan.swaps.is_empty() && !opts.no_file {
-        plan.write_split(sources, &opts.split_dir, prefix, &exts)?;
+        plan.write_split(sources, &opts.split_dir, prefix, &exts, opts.progress)?;
     }
-    let result = plan.write_output(sources, &opts.out_dir, prefix, &exts, opts.no_file)?;
+    let result = plan.write_output(sources, &opts.out_dir, prefix, &exts, opts.no_file, opts.progress)?;
     Ok(GeneratedPolyglot {
         kind,
         host_type,

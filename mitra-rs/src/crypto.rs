@@ -269,78 +269,75 @@ unsafe fn sha256_compress_x86_avx2_bmi2(state: &mut [u32; 8], blocks: &[u8]) {
 unsafe fn sha256_compress_x86_shani(state: &mut [u32; 8], blocks: &[u8]) {
     use std::arch::x86_64::*;
 
-    let shuf_mask = _mm_set_epi64x(0x0c0d0e0f08090a0bu64 as i64, 0x0405060700010203u64 as i64);
+    unsafe {
+        let shuf_mask = _mm_set_epi64x(0x0c0d0e0f08090a0bu64 as i64, 0x0405060700010203u64 as i64);
 
-    // Load state:
-    // state0 = [A, B, E, F], state1 = [C, D, G, H] (matching Intel SHA-NI convention)
-    let tmp = _mm_loadu_si128(state.as_ptr() as *const __m128i); // [D, C, B, A] in lane 3..0
-    let mut state1 = _mm_loadu_si128(state.as_ptr().add(4) as *const __m128i); // [H, G, F, E]
-    let tmp = _mm_shuffle_epi32(tmp, 0xB1); // [C, D, A, B]
-    state1 = _mm_shuffle_epi32(state1, 0x1B); // [E, F, G, H]
-    let mut state0 = _mm_alignr_epi8(tmp, state1, 8); // [A, B, E, F]
-    state1 = _mm_blend_epi16(state1, tmp, 0xF0); // [C, D, G, H]
+        let tmp = _mm_loadu_si128(state.as_ptr() as *const __m128i);
+        let mut state1 = _mm_loadu_si128(state.as_ptr().add(4) as *const __m128i);
+        let tmp = _mm_shuffle_epi32(tmp, 0xB1);
+        state1 = _mm_shuffle_epi32(state1, 0x1B);
+        let mut state0 = _mm_alignr_epi8(tmp, state1, 8);
+        state1 = _mm_blend_epi16(state1, tmp, 0xF0);
 
-    for chunk in blocks.chunks_exact(64) {
-        let abef_save = state0;
-        let cdgh_save = state1;
+        for chunk in blocks.chunks_exact(64) {
+            let abef_save = state0;
+            let cdgh_save = state1;
 
-        let ptr = chunk.as_ptr() as *const __m128i;
-        let mut msg0 = _mm_shuffle_epi8(_mm_loadu_si128(ptr), shuf_mask);
-        let mut msg1 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(1)), shuf_mask);
-        let mut msg2 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(2)), shuf_mask);
-        let mut msg3 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(3)), shuf_mask);
+            let ptr = chunk.as_ptr() as *const __m128i;
+            let mut msg0 = _mm_shuffle_epi8(_mm_loadu_si128(ptr), shuf_mask);
+            let mut msg1 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(1)), shuf_mask);
+            let mut msg2 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(2)), shuf_mask);
+            let mut msg3 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(3)), shuf_mask);
 
-        macro_rules! shani_quad {
-            ($k_off:expr, $m_cur:ident, $m_prev:ident, $m_prev2:ident, $m_prev3:ident, $update:tt) => {{
-                let k = _mm_loadu_si128(SHA256_K.as_ptr().add($k_off) as *const __m128i);
-                let mut msg = _mm_add_epi32($m_cur, k);
-                state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
-                msg = _mm_shuffle_epi32(msg, 0x0E);
-                state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
-                shani_quad!(@msg $update, $m_cur, $m_prev, $m_prev2, $m_prev3);
-            }};
-            (@msg yes, $m0:ident, $m1:ident, $m2:ident, $m3:ident) => {{
-                let tmp = _mm_alignr_epi8($m3, $m2, 4);
-                $m0 = _mm_sha256msg1_epu32($m0, $m1);
-                $m0 = _mm_add_epi32($m0, tmp);
-                $m0 = _mm_sha256msg2_epu32($m0, $m3);
-            }};
-            (@msg no, $m0:ident, $m1:ident, $m2:ident, $m3:ident) => {};
+            macro_rules! shani_quad {
+                ($k_off:expr, $m_cur:ident, $m_prev:ident, $m_prev2:ident, $m_prev3:ident, $update:tt) => {{
+                    let k = _mm_loadu_si128(SHA256_K.as_ptr().add($k_off) as *const __m128i);
+                    let mut msg = _mm_add_epi32($m_cur, k);
+                    state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+                    msg = _mm_shuffle_epi32(msg, 0x0E);
+                    state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+                    shani_quad!(@msg $update, $m_cur, $m_prev, $m_prev2, $m_prev3);
+                }};
+                (@msg yes, $m0:ident, $m1:ident, $m2:ident, $m3:ident) => {{
+                    let tmp = _mm_alignr_epi8($m3, $m2, 4);
+                    $m0 = _mm_sha256msg1_epu32($m0, $m1);
+                    $m0 = _mm_add_epi32($m0, tmp);
+                    $m0 = _mm_sha256msg2_epu32($m0, $m3);
+                }};
+                (@msg no, $m0:ident, $m1:ident, $m2:ident, $m3:ident) => {};
+            }
+
+            shani_quad!(0, msg0, msg1, msg2, msg3, yes);
+            shani_quad!(4, msg1, msg2, msg3, msg0, yes);
+            shani_quad!(8, msg2, msg3, msg0, msg1, yes);
+            shani_quad!(12, msg3, msg0, msg1, msg2, yes);
+
+            shani_quad!(16, msg0, msg1, msg2, msg3, yes);
+            shani_quad!(20, msg1, msg2, msg3, msg0, yes);
+            shani_quad!(24, msg2, msg3, msg0, msg1, yes);
+            shani_quad!(28, msg3, msg0, msg1, msg2, yes);
+
+            shani_quad!(32, msg0, msg1, msg2, msg3, yes);
+            shani_quad!(36, msg1, msg2, msg3, msg0, yes);
+            shani_quad!(40, msg2, msg3, msg0, msg1, yes);
+            shani_quad!(44, msg3, msg0, msg1, msg2, yes);
+
+            shani_quad!(48, msg0, msg1, msg2, msg3, no);
+            shani_quad!(52, msg1, msg2, msg3, msg0, no);
+            shani_quad!(56, msg2, msg3, msg0, msg1, no);
+            shani_quad!(60, msg3, msg0, msg1, msg2, no);
+
+            state0 = _mm_add_epi32(state0, abef_save);
+            state1 = _mm_add_epi32(state1, cdgh_save);
         }
 
-        // Rounds 0..47 (with message schedule update)
-        shani_quad!(0, msg0, msg1, msg2, msg3, yes);
-        shani_quad!(4, msg1, msg2, msg3, msg0, yes);
-        shani_quad!(8, msg2, msg3, msg0, msg1, yes);
-        shani_quad!(12, msg3, msg0, msg1, msg2, yes);
-
-        shani_quad!(16, msg0, msg1, msg2, msg3, yes);
-        shani_quad!(20, msg1, msg2, msg3, msg0, yes);
-        shani_quad!(24, msg2, msg3, msg0, msg1, yes);
-        shani_quad!(28, msg3, msg0, msg1, msg2, yes);
-
-        shani_quad!(32, msg0, msg1, msg2, msg3, yes);
-        shani_quad!(36, msg1, msg2, msg3, msg0, yes);
-        shani_quad!(40, msg2, msg3, msg0, msg1, yes);
-        shani_quad!(44, msg3, msg0, msg1, msg2, yes);
-
-        // Rounds 48..63 (no more schedule updates needed)
-        shani_quad!(48, msg0, msg1, msg2, msg3, no);
-        shani_quad!(52, msg1, msg2, msg3, msg0, no);
-        shani_quad!(56, msg2, msg3, msg0, msg1, no);
-        shani_quad!(60, msg3, msg0, msg1, msg2, no);
-
-        state0 = _mm_add_epi32(state0, abef_save);
-        state1 = _mm_add_epi32(state1, cdgh_save);
+        let tmp = _mm_shuffle_epi32(state0, 0x1B);
+        state1 = _mm_shuffle_epi32(state1, 0xB1);
+        let out0 = _mm_blend_epi16(tmp, state1, 0xF0);
+        let out1 = _mm_alignr_epi8(state1, tmp, 8);
+        _mm_storeu_si128(state.as_mut_ptr() as *mut __m128i, out0);
+        _mm_storeu_si128(state.as_mut_ptr().add(4) as *mut __m128i, out1);
     }
-
-    // Store state back: [A, B, C, D, E, F, G, H]
-    let tmp = _mm_shuffle_epi32(state0, 0x1B); // [F, E, B, A]
-    state1 = _mm_shuffle_epi32(state1, 0xB1); // [D, C, H, G]
-    let out0 = _mm_blend_epi16(tmp, state1, 0xF0); // [D, C, B, A]
-    let out1 = _mm_alignr_epi8(state1, tmp, 8); // [H, G, F, E]
-    _mm_storeu_si128(state.as_mut_ptr() as *mut __m128i, out0);
-    _mm_storeu_si128(state.as_mut_ptr().add(4) as *mut __m128i, out1);
 }
 
 /// aarch64 ARMv8 Crypto (`sha2`) hardware SHA-256 compression.
@@ -349,60 +346,62 @@ unsafe fn sha256_compress_x86_shani(state: &mut [u32; 8], blocks: &[u8]) {
 unsafe fn sha256_compress_aarch64_sha2(state: &mut [u32; 8], blocks: &[u8]) {
     use std::arch::aarch64::*;
 
-    let mut abcd = vld1q_u32(state.as_ptr());
-    let mut efgh = vld1q_u32(state.as_ptr().add(4));
+    unsafe {
+        let mut abcd = vld1q_u32(state.as_ptr());
+        let mut efgh = vld1q_u32(state.as_ptr().add(4));
 
-    for chunk in blocks.chunks_exact(64) {
-        let abcd_save = abcd;
-        let efgh_save = efgh;
+        for chunk in blocks.chunks_exact(64) {
+            let abcd_save = abcd;
+            let efgh_save = efgh;
 
-        let mut m0 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(chunk.as_ptr())));
-        let mut m1 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(chunk.as_ptr().add(16))));
-        let mut m2 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(chunk.as_ptr().add(32))));
-        let mut m3 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(chunk.as_ptr().add(48))));
+            let mut m0 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(chunk.as_ptr())));
+            let mut m1 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(chunk.as_ptr().add(16))));
+            let mut m2 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(chunk.as_ptr().add(32))));
+            let mut m3 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(chunk.as_ptr().add(48))));
 
-        macro_rules! arm_quad {
-            ($k_off:expr, $cur:ident, $n1:ident, $n2:ident, $n3:ident, $update:tt) => {{
-                let k = vld1q_u32(SHA256_K.as_ptr().add($k_off));
-                let wk = vaddq_u32($cur, k);
-                let prev_abcd = abcd;
-                abcd = vsha256hq_u32(abcd, efgh, wk);
-                efgh = vsha256h2q_u32(efgh, prev_abcd, wk);
-                arm_quad!(@msg $update, $cur, $n1, $n2, $n3);
-            }};
-            (@msg yes, $m0:ident, $m1:ident, $m2:ident, $m3:ident) => {{
-                $m0 = vsha256su0q_u32($m0, $m1);
-                $m0 = vsha256su1q_u32($m0, $m2, $m3);
-            }};
-            (@msg no, $m0:ident, $m1:ident, $m2:ident, $m3:ident) => {};
+            macro_rules! arm_quad {
+                ($k_off:expr, $cur:ident, $n1:ident, $n2:ident, $n3:ident, $update:tt) => {{
+                    let k = vld1q_u32(SHA256_K.as_ptr().add($k_off));
+                    let wk = vaddq_u32($cur, k);
+                    let prev_abcd = abcd;
+                    abcd = vsha256hq_u32(abcd, efgh, wk);
+                    efgh = vsha256h2q_u32(efgh, prev_abcd, wk);
+                    arm_quad!(@msg $update, $cur, $n1, $n2, $n3);
+                }};
+                (@msg yes, $m0:ident, $m1:ident, $m2:ident, $m3:ident) => {{
+                    $m0 = vsha256su0q_u32($m0, $m1);
+                    $m0 = vsha256su1q_u32($m0, $m2, $m3);
+                }};
+                (@msg no, $m0:ident, $m1:ident, $m2:ident, $m3:ident) => {};
+            }
+
+            arm_quad!(0, m0, m1, m2, m3, yes);
+            arm_quad!(4, m1, m2, m3, m0, yes);
+            arm_quad!(8, m2, m3, m0, m1, yes);
+            arm_quad!(12, m3, m0, m1, m2, yes);
+
+            arm_quad!(16, m0, m1, m2, m3, yes);
+            arm_quad!(20, m1, m2, m3, m0, yes);
+            arm_quad!(24, m2, m3, m0, m1, yes);
+            arm_quad!(28, m3, m0, m1, m2, yes);
+
+            arm_quad!(32, m0, m1, m2, m3, yes);
+            arm_quad!(36, m1, m2, m3, m0, yes);
+            arm_quad!(40, m2, m3, m0, m1, yes);
+            arm_quad!(44, m3, m0, m1, m2, yes);
+
+            arm_quad!(48, m0, m1, m2, m3, no);
+            arm_quad!(52, m1, m2, m3, m0, no);
+            arm_quad!(56, m2, m3, m0, m1, no);
+            arm_quad!(60, m3, m0, m1, m2, no);
+
+            abcd = vaddq_u32(abcd, abcd_save);
+            efgh = vaddq_u32(efgh, efgh_save);
         }
 
-        arm_quad!(0, m0, m1, m2, m3, yes);
-        arm_quad!(4, m1, m2, m3, m0, yes);
-        arm_quad!(8, m2, m3, m0, m1, yes);
-        arm_quad!(12, m3, m0, m1, m2, yes);
-
-        arm_quad!(16, m0, m1, m2, m3, yes);
-        arm_quad!(20, m1, m2, m3, m0, yes);
-        arm_quad!(24, m2, m3, m0, m1, yes);
-        arm_quad!(28, m3, m0, m1, m2, yes);
-
-        arm_quad!(32, m0, m1, m2, m3, yes);
-        arm_quad!(36, m1, m2, m3, m0, yes);
-        arm_quad!(40, m2, m3, m0, m1, yes);
-        arm_quad!(44, m3, m0, m1, m2, yes);
-
-        arm_quad!(48, m0, m1, m2, m3, no);
-        arm_quad!(52, m1, m2, m3, m0, no);
-        arm_quad!(56, m2, m3, m0, m1, no);
-        arm_quad!(60, m3, m0, m1, m2, no);
-
-        abcd = vaddq_u32(abcd, abcd_save);
-        efgh = vaddq_u32(efgh, efgh_save);
+        vst1q_u32(state.as_mut_ptr(), abcd);
+        vst1q_u32(state.as_mut_ptr().add(4), efgh);
     }
-
-    vst1q_u32(state.as_mut_ptr(), abcd);
-    vst1q_u32(state.as_mut_ptr().add(4), efgh);
 }
 
 // ============================================================================
@@ -473,67 +472,58 @@ unsafe fn crc32_ieee_pclmul(mut crc: u32, mut data: &[u8]) -> u32 {
         return crc32_ieee_slice8(crc, data);
     }
 
-    // Constants for reflected IEEE 802.3 CRC-32 polynomial (Intel whitepaper):
-    // k1 = x^(4*128+32) mod P = 0x154442bd4
-    // k2 = x^(4*128-32) mod P = 0x1c6e41596
-    // k3 = x^(128+32)   mod P = 0x1751997d0
-    // k4 = x^(128-32)   mod P = 0x0ccaa009e
-    // k5 = x^64         mod P = 0x163cd6124
-    // mu = floor(x^64 / P)    = 0x1f7011641
-    // poly (reflected + bit32)= 0x1db710641
-    let k1k2 = _mm_set_epi64x(0x1c6e41596i64, 0x154442bd4i64);
-    let k3k4 = _mm_set_epi64x(0x0ccaa009ei64, 0x1751997d0i64);
+    unsafe {
+        let k1k2 = _mm_set_epi64x(0x1c6e41596i64, 0x154442bd4i64);
+        let k3k4 = _mm_set_epi64x(0x0ccaa009ei64, 0x1751997d0i64);
 
-    let mut x0 = _mm_loadu_si128(data.as_ptr() as *const __m128i);
-    let mut x1 = _mm_loadu_si128(data.as_ptr().add(16) as *const __m128i);
-    let mut x2 = _mm_loadu_si128(data.as_ptr().add(32) as *const __m128i);
-    let mut x3 = _mm_loadu_si128(data.as_ptr().add(48) as *const __m128i);
-    x0 = _mm_xor_si128(x0, _mm_cvtsi32_si128(crc as i32));
-    data = &data[64..];
-
-    #[inline(always)]
-    unsafe fn fold_16(x: __m128i, next: __m128i, k: __m128i) -> __m128i {
-        let lo = _mm_clmulepi64_si128(x, k, 0x00);
-        let hi = _mm_clmulepi64_si128(x, k, 0x11);
-        _mm_xor_si128(_mm_xor_si128(lo, hi), next)
-    }
-
-    while data.len() >= 64 {
-        let p = data.as_ptr() as *const __m128i;
-        x0 = fold_16(x0, _mm_loadu_si128(p), k1k2);
-        x1 = fold_16(x1, _mm_loadu_si128(p.add(1)), k1k2);
-        x2 = fold_16(x2, _mm_loadu_si128(p.add(2)), k1k2);
-        x3 = fold_16(x3, _mm_loadu_si128(p.add(3)), k1k2);
+        let mut x0 = _mm_loadu_si128(data.as_ptr() as *const __m128i);
+        let mut x1 = _mm_loadu_si128(data.as_ptr().add(16) as *const __m128i);
+        let mut x2 = _mm_loadu_si128(data.as_ptr().add(32) as *const __m128i);
+        let mut x3 = _mm_loadu_si128(data.as_ptr().add(48) as *const __m128i);
+        x0 = _mm_xor_si128(x0, _mm_cvtsi32_si128(crc as i32));
         data = &data[64..];
+
+        macro_rules! fold_16 {
+            ($x:expr, $next:expr, $k:expr) => {{
+                let lo = _mm_clmulepi64_si128($x, $k, 0x00);
+                let hi = _mm_clmulepi64_si128($x, $k, 0x11);
+                _mm_xor_si128(_mm_xor_si128(lo, hi), $next)
+            }};
+        }
+
+        while data.len() >= 64 {
+            let p = data.as_ptr() as *const __m128i;
+            x0 = fold_16!(x0, _mm_loadu_si128(p), k1k2);
+            x1 = fold_16!(x1, _mm_loadu_si128(p.add(1)), k1k2);
+            x2 = fold_16!(x2, _mm_loadu_si128(p.add(2)), k1k2);
+            x3 = fold_16!(x3, _mm_loadu_si128(p.add(3)), k1k2);
+            data = &data[64..];
+        }
+
+        x1 = fold_16!(x0, x1, k3k4);
+        x2 = fold_16!(x1, x2, k3k4);
+        x3 = fold_16!(x2, x3, k3k4);
+
+        while data.len() >= 16 {
+            let next = _mm_loadu_si128(data.as_ptr() as *const __m128i);
+            x3 = fold_16!(x3, next, k3k4);
+            data = &data[16..];
+        }
+
+        let t = _mm_clmulepi64_si128(x3, k3k4, 0x10);
+        let x = _mm_xor_si128(_mm_srli_si128(x3, 8), t);
+        let k5 = _mm_set_epi64x(0, 0x163cd6124i64);
+        let mask32 = _mm_set_epi32(0, -1, 0, -1);
+        let x = _mm_xor_si128(
+            _mm_srli_si128(x, 4),
+            _mm_clmulepi64_si128(_mm_and_si128(x, mask32), k5, 0x00),
+        );
+
+        let barrett = _mm_set_epi64x(0x1db710641i64, 0x1f7011641i64);
+        let t1 = _mm_clmulepi64_si128(_mm_and_si128(x, mask32), barrett, 0x00);
+        let t2 = _mm_clmulepi64_si128(_mm_and_si128(t1, mask32), barrett, 0x10);
+        crc = _mm_extract_epi32(_mm_xor_si128(x, t2), 1) as u32;
     }
-
-    // Fold 4 lanes -> 1 lane (128 bits)
-    x1 = fold_16(x0, x1, k3k4);
-    x2 = fold_16(x1, x2, k3k4);
-    x3 = fold_16(x2, x3, k3k4);
-
-    // Fold remaining 16-byte blocks
-    while data.len() >= 16 {
-        let next = _mm_loadu_si128(data.as_ptr() as *const __m128i);
-        x3 = fold_16(x3, next, k3k4);
-        data = &data[16..];
-    }
-
-    // Fold 128 bits -> 64 bits
-    let t = _mm_clmulepi64_si128(x3, k3k4, 0x10);
-    let x = _mm_xor_si128(_mm_srli_si128(x3, 8), t);
-    let k5 = _mm_set_epi64x(0, 0x163cd6124i64);
-    let mask32 = _mm_set_epi32(0, -1, 0, -1);
-    let x = _mm_xor_si128(
-        _mm_srli_si128(x, 4),
-        _mm_clmulepi64_si128(_mm_and_si128(x, mask32), k5, 0x00),
-    );
-
-    // Barrett reduction: 64 bits -> 32 bits
-    let barrett = _mm_set_epi64x(0x1db710641i64, 0x1f7011641i64);
-    let t1 = _mm_clmulepi64_si128(_mm_and_si128(x, mask32), barrett, 0x00);
-    let t2 = _mm_clmulepi64_si128(_mm_and_si128(t1, mask32), barrett, 0x10);
-    crc = _mm_extract_epi32(_mm_xor_si128(x, t2), 1) as u32;
 
     if !data.is_empty() {
         crc = crc32_ieee_slice8(crc, data);

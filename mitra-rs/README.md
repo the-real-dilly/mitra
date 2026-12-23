@@ -71,3 +71,15 @@ cargo test
 # Generate a combined polymock (streams host file in O(1) RAM)
 ./target/release/mocky -c -o out/ ../input/pdf.pdf
 ```
+
+## Hardware-accelerated hashing, progress, verification
+
+- **CRC-32**: PCLMULQDQ folding on x86_64 (slice-by-8 fallback); **SHA-256**: SHA-NI (x86_64) / ARMv8 SHA2 (aarch64), scalar fallback, runtime-detected. Run `mitra --backends` to see what is used.
+- **Progress + ETA**: `--progress` (auto-enabled on a TTY, `--no-progress` to disable) draws to stderr.
+- **Verify**: `--verify` checks every output after writing (chunk CRCs, ZIP central directory, MP4 offsets, PDF xref, ...). `--verify-file <path>` checks an existing polyglot (Mitra filenames are used as hints).
+
+## Batch pairing
+
+    python3 scripts/batch_polyglots.py SOURCES -o OUT [--seed N] [--verify] [--max-pairs N] [--dry-run]
+
+`SOURCES` holds one sub-folder per file type. The script pairs files from different folders, writes polyglots to `OUT` plus `manifest.json`, and never reuses an input file (override with `--allow-reuse`). Pairs that mitra cannot combine consume nothing.

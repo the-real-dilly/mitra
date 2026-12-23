@@ -38,6 +38,11 @@ OPTIONS:
         --aesgcm            Align parasite outputs to 16-byte AES-GCM block boundary
         --chunked           Allow multi-chunk wrapping (GIF/JPG/PNG/OGG/FLAC/ZST/ID3v2)
         --list-formats      List all supported formats and size capabilities
+        --progress          Show live progress bar + ETA on stderr (auto on a TTY)
+        --no-progress       Never show the progress bar
+        --verify            Verify every generated polyglot after writing
+        --verify-file <F>   Verify an existing polyglot (uses Mitra filename as hint)
+        --backends          Show CRC-32 / SHA-256 hardware backends in use
         --inspect <FILE>    Inspect a file's detected format and polyglot capacities",
         mitra_rs::VERSION
     );
@@ -108,6 +113,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut opts = BuildOptions::default();
     let mut positional: Vec<String> = Vec::new();
+    let mut progress_flag: Option<bool> = None;
     let mut i = 0;
 
     while i < args.len() {
@@ -120,6 +126,33 @@ fn main() {
                 println!("mitra-rs v{} (Streaming 64-bit Rust edition)", mitra_rs::VERSION);
                 return;
             }
+            "--backends" => {
+                println!("CRC-32:  {}", mitra_rs::crypto::Crc32::backend_name());
+                println!("SHA-256: {}", mitra_rs::crypto::Sha256::backend_name());
+                return;
+            }
+            "--verify-file" => {
+                i += 1;
+                if i >= args.len() {
+                    eprintln!("ERROR: --verify-file requires a path");
+                    process::exit(2);
+                }
+                let p = PathBuf::from(&args[i]);
+                let hint = mitra_rs::verify::parse_filename_hint(&p);
+                match mitra_rs::verify::verify_file(&p, hint) {
+                    Ok(r) => {
+                        r.print();
+                        process::exit(if r.ok() { 0 } else { 1 });
+                    }
+                    Err(e) => {
+                        eprintln!("ERROR: {}", e);
+                        process::exit(1);
+                    }
+                }
+            }
+            "--progress" => progress_flag = Some(true),
+            "--no-progress" => progress_flag = Some(false),
+            "--verify" => opts.verify = true,
             "--list-formats" => {
                 use std::io::Write;
                 let mut out = std::io::stdout().lock();
@@ -211,6 +244,11 @@ fn main() {
         i += 1;
     }
 
+    {
+        use std::io::IsTerminal;
+        opts.progress = progress_flag.unwrap_or_else(|| std::io::stderr().is_terminal());
+    }
+
     if positional.len() != 2 {
         eprintln!("ERROR: expected <file1> <file2>\nRun `mitra --help` for usage.");
         process::exit(2);
@@ -260,6 +298,32 @@ fn main() {
 
     match run_mitra(f1, f2, &opts) {
         Ok(results) => {
+            if opts.verify && !opts.no_file {
+                let mut failed = 0;
+                for r in &results {
+                    if let Some(path) = &r.result.path {
+                        let hint = mitra_rs::verify::parse_filename_hint(path);
+                        match mitra_rs::verify::verify_file(path, hint) {
+                            Ok(rep) => {
+                                if !rep.ok() {
+                                    failed += 1;
+                                    rep.print();
+                                } else {
+                                    println!("VERIFY PASS {}", r.result.filename);
+                                }
+                            }
+                            Err(e) => {
+                                failed += 1;
+                                eprintln!("VERIFY ERROR {}: {}", r.result.filename, e);
+                            }
+                        }
+                    }
+                }
+                if failed > 0 {
+                    eprintln!("ERROR: {} polyglot(s) failed verification", failed);
+                    process::exit(3);
+                }
+            }
             if opts.verbose {
                 for r in &results {
                     println!(

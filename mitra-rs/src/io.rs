@@ -4,6 +4,7 @@
 //! written, and split using constant O(1) memory (~1 MiB I/O buffers).
 
 use crate::crypto::{Crc32, Crc32Ogg, FastPrng, Sha256};
+use crate::progress::ProgressBar;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -364,11 +365,28 @@ impl InputFile {
 
     /// Compute IEEE CRC-32 over `[offset, offset + len)` in O(1) memory.
     pub fn crc32_range(&self, offset: u64, len: u64) -> io::Result<u32> {
+        self.crc32_range_with_progress(offset, len, None)
+    }
+
+    /// Compute IEEE CRC-32 over `[offset, offset + len)` in O(1) memory with optional live progress bar.
+    pub fn crc32_range_with_progress(
+        &self,
+        offset: u64,
+        len: u64,
+        progress_label: Option<&str>,
+    ) -> io::Result<u32> {
         let mut crc = Crc32::new();
+        let mut pb = ProgressBar::new(
+            progress_label.unwrap_or("CRC32"),
+            len,
+            progress_label.is_some(),
+        );
         self.stream_chunks(offset, len, |chunk| {
             crc.update(chunk);
+            pb.inc(chunk.len() as u64);
             Ok(())
         })?;
+        pb.finish();
         Ok(crc.finalize())
     }
 }
@@ -837,9 +855,15 @@ impl Plan {
         name_prefix: &str,
         exts: &[String],
         no_file: bool,
+        show_progress: bool,
     ) -> io::Result<WriteResult> {
         let total_len = self.total_len();
         let mut sha = Sha256::new();
+        let mut pb = ProgressBar::new(
+            format!("{} {}", if no_file { "Hash" } else { "Write" }, name_prefix),
+            total_len,
+            show_progress,
+        );
 
         let ext_suffix: String = exts
             .iter()
@@ -851,8 +875,10 @@ impl Plan {
         if no_file {
             self.stream_to(sources, |chunk| {
                 sha.update(chunk);
+                pb.inc(chunk.len() as u64);
                 Ok(())
             })?;
+            pb.finish();
             let hash8 = sha.finalize_hex()[..8].to_string();
             let filename = if ext_suffix.is_empty() {
                 format!("{}.{}", name_prefix, hash8)
@@ -888,9 +914,12 @@ impl Plan {
             let mut writer = BufWriter::with_capacity(STREAM_BUF_SIZE, file);
             self.stream_to(sources, |chunk| {
                 sha.update(chunk);
-                writer.write_all(chunk)
+                writer.write_all(chunk)?;
+                pb.inc(chunk.len() as u64);
+                Ok(())
             })?;
             writer.flush()?;
+            pb.finish();
             Ok(sha.finalize_hex()[..8].to_string())
         })();
 
@@ -931,6 +960,7 @@ impl Plan {
         split_dir: &Path,
         name_prefix: &str,
         exts: &[String],
+        show_progress: bool,
     ) -> io::Result<()> {
         if self.swaps.is_empty() {
             return Ok(());
@@ -962,27 +992,20 @@ impl Plan {
         let mut rand_buf = vec![0u8; STREAM_BUF_SIZE];
         let mut global_pos: u64 = 0;
         let mut swap_idx: usize = 0;
-        // side_1_gets_real alternates at each swap offset (matches mitra.py separatePayloads)
         let mut side_1_gets_real = true;
         let overlap = &self.overlap;
+        let mut pb = ProgressBar::new(
+            format!("Split {}", name_prefix),
+            self.total_len(),
+            show_progress,
+        );
 
-        // Track parity: in mitra.py, p1 and p2 are swapped at each swap point.
-        // At the end, the buffer holding file1 is written to ext1 and file2 to ext2.
-        // Wait: in mitra.py:
-        //   for end in swaps:
-        //       p1 += data[start:end]; p2 += rand
-        //       p1, p2 = p2, p1
-        //   p1 += data[end:]; p2 += rand
-        //   p2 = overlap + p2[len(overlap):]
-        // Notice: if swaps.len() is EVEN, the final `p1` got segments 0, 2, 4... (and final tail)
-        // and final `p2` got segments 1, 3, 5...
-        // If swaps.len() is ODD, the final `p1` got segments 1, 3, ... (and final tail)
-        // and final `p2` got segments 0, 2, ...!
         if self.swaps.len() % 2 == 1 {
             side_1_gets_real = false;
         }
 
         self.stream_to(sources, |mut chunk| {
+            let chunk_total = chunk.len() as u64;
             while !chunk.is_empty() {
                 while swap_idx < self.swaps.len() && global_pos >= self.swaps[swap_idx] {
                     side_1_gets_real = !side_1_gets_real;
@@ -998,7 +1021,6 @@ impl Plan {
 
                 prng.fill_bytes(&mut rand_buf[..take]);
 
-                // Apply overlap bytes to w2 at offsets [0..overlap.len())
                 if side_1_gets_real {
                     w1.write_all(piece)?;
                     write_with_overlap(&mut w2, &rand_buf[..take], global_pos, overlap)?;
@@ -1010,11 +1032,13 @@ impl Plan {
                 global_pos += take as u64;
                 chunk = &chunk[take..];
             }
+            pb.inc(chunk_total);
             Ok(())
         })?;
 
         w1.flush()?;
         w2.flush()?;
+        pb.finish();
         Ok(())
     }
 }

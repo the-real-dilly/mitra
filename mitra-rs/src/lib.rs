@@ -18,6 +18,8 @@ pub mod format;
 pub mod io;
 pub mod layouts;
 pub mod parsers;
+pub mod progress;
+pub mod verify;
 pub mod sigs;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
