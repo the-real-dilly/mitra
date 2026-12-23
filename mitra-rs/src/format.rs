@@ -18,9 +18,18 @@ pub struct BuildOptions {
     pub chunked: bool,
     pub progress: bool,
     pub verify: bool,
+    /// Allowed layout prefixes (S, C, P, Z, O, OR). Empty = all.
+    pub layouts: Vec<String>,
     pub pad_bytes: u64,
     pub out_dir: std::path::PathBuf,
     pub split_dir: std::path::PathBuf,
+}
+
+impl BuildOptions {
+    /// True if the layout with this prefix letter(s) is enabled.
+    pub fn layout_enabled(&self, prefix: &str) -> bool {
+        self.layouts.is_empty() || self.layouts.iter().any(|l| l.eq_ignore_ascii_case(prefix))
+    }
 }
 
 impl Default for BuildOptions {
@@ -38,6 +47,7 @@ impl Default for BuildOptions {
             chunked: false,
             progress: false,
             verify: false,
+            layouts: Vec::new(),
             pad_bytes: 0,
             out_dir: std::path::PathBuf::new(),
             split_dir: std::path::PathBuf::new(),

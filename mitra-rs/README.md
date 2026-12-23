@@ -83,3 +83,8 @@ cargo test
     python3 scripts/batch_polyglots.py SOURCES -o OUT [--seed N] [--verify] [--max-pairs N] [--dry-run]
 
 `SOURCES` holds one sub-folder per file type. The script pairs files from different folders, writes polyglots to `OUT` plus `manifest.json`, and never reuses an input file (override with `--allow-reuse`). Pairs that mitra cannot combine consume nothing.
+
+## Layout filter and JSON
+
+    mitra --layouts S,P a.pdf b.zip      # only Stack and Parasite (S,C,P,Z,O,OR)
+    mitra --json a.pdf b.zip             # JSON array on stdout; human logs go to stderr

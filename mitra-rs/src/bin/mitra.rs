@@ -7,6 +7,26 @@ use mitra_rs::run_mitra;
 use std::path::PathBuf;
 use std::process;
 
+macro_rules! say {
+    ($json:expr, $($arg:tt)*) => {
+        if $json { eprintln!($($arg)*) } else { println!($($arg)*) }
+    };
+}
+
+fn json_str(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
 fn print_help() {
     println!(
         "mitra-rs v{} — Streaming 64-bit binary polyglot generator (improved Mitra in Rust)
@@ -42,6 +62,8 @@ OPTIONS:
         --no-progress       Never show the progress bar
         --verify            Verify every generated polyglot after writing
         --verify-file <F>   Verify an existing polyglot (uses Mitra filename as hint)
+        --layouts <LIST>    Only build these layouts, comma-separated: S,C,P,Z,O,OR
+        --json              Print a JSON array of generated polyglots on stdout
         --backends          Show CRC-32 / SHA-256 hardware backends in use
         --inspect <FILE>    Inspect a file's detected format and polyglot capacities",
         mitra_rs::VERSION
@@ -114,6 +136,7 @@ fn main() {
     let mut opts = BuildOptions::default();
     let mut positional: Vec<String> = Vec::new();
     let mut progress_flag: Option<bool> = None;
+    let mut json_out = false;
     let mut i = 0;
 
     while i < args.len() {
@@ -150,6 +173,21 @@ fn main() {
                     }
                 }
             }
+            "--layouts" => {
+                i += 1;
+                if i >= args.len() {
+                    eprintln!("ERROR: --layouts requires a list like S,P,Z");
+                    process::exit(2);
+                }
+                for l in args[i].split(',').map(|x| x.trim().to_uppercase()).filter(|x| !x.is_empty()) {
+                    if !matches!(l.as_str(), "S" | "C" | "P" | "Z" | "O" | "OR") {
+                        eprintln!("ERROR: unknown layout '{}' (use S,C,P,Z,O,OR)", l);
+                        process::exit(2);
+                    }
+                    opts.layouts.push(l);
+                }
+            }
+            "--json" => json_out = true,
             "--progress" => progress_flag = Some(true),
             "--no-progress" => progress_flag = Some(false),
             "--verify" => opts.verify = true,
@@ -266,11 +304,11 @@ fn main() {
         process::exit(1);
     });
 
-    println!("{}", fn1);
+    say!(json_out, "{}", fn1);
     match detect_format(&f1) {
-        Ok(Some(p)) => println!("File 1: {} ({})", p.meta().desc, format_size(f1.len())),
+        Ok(Some(p)) => say!(json_out, "File 1: {} ({})", p.meta().desc, format_size(f1.len())),
         Ok(None) => {
-            println!("ERROR: Unknown type file 1 - aborting.");
+            say!(json_out, "ERROR: Unknown type file 1 - aborting.");
             process::exit(1);
         }
         Err(e) => {
@@ -279,14 +317,14 @@ fn main() {
         }
     }
 
-    println!("{}", fn2);
+    say!(json_out, "{}", fn2);
     match detect_format(&f2) {
-        Ok(Some(p)) => println!("File 2: {} ({})", p.meta().desc, format_size(f2.len())),
+        Ok(Some(p)) => say!(json_out, "File 2: {} ({})", p.meta().desc, format_size(f2.len())),
         Ok(None) if opts.force_blob => {
-            println!("File 2: binary blob ({})", format_size(f2.len()));
+            say!(json_out, "File 2: binary blob ({})", format_size(f2.len()));
         }
         Ok(None) => {
-            println!("ERROR: Unknown type file 2 (try -f ?) - aborting.");
+            say!(json_out, "ERROR: Unknown type file 2 (try -f ?) - aborting.");
             process::exit(1);
         }
         Err(e) => {
@@ -294,7 +332,7 @@ fn main() {
             process::exit(1);
         }
     }
-    println!();
+    say!(json_out, "");
 
     match run_mitra(f1, f2, &opts) {
         Ok(results) => {
@@ -309,7 +347,7 @@ fn main() {
                                     failed += 1;
                                     rep.print();
                                 } else {
-                                    println!("VERIFY PASS {}", r.result.filename);
+                                    say!(json_out, "VERIFY PASS {}", r.result.filename);
                                 }
                             }
                             Err(e) => {
@@ -324,9 +362,27 @@ fn main() {
                     process::exit(3);
                 }
             }
+            if json_out {
+                let items: Vec<String> = results
+                    .iter()
+                    .map(|r| {
+                        format!(
+                            "{{\"layout\":{},\"host\":{},\"guest\":{},\"filename\":{},\"path\":{},\"size\":{},\"sha256_prefix\":{}}}",
+                            json_str(&format!("{:?}", r.kind)),
+                            json_str(r.host_type),
+                            json_str(r.guest_type),
+                            json_str(&r.result.filename),
+                            r.result.path.as_ref().map_or("null".to_string(), |p| json_str(&p.to_string_lossy())),
+                            r.result.total_len,
+                            json_str(&r.result.sha256_prefix)
+                        )
+                    })
+                    .collect();
+                println!("[{}]", items.join(","));
+            }
             if opts.verbose {
                 for r in &results {
-                    println!(
+                    say!(json_out, 
                         "> Wrote {} ({} bytes, sha256={})",
                         r.result.filename, r.result.total_len, r.result.sha256_prefix
                     );

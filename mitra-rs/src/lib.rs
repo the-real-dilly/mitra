@@ -98,7 +98,7 @@ pub fn run_mitra(
 
     if opts.reverse {
         if opts.verbose {
-            println!("> REVERSE: Switching files order\n>");
+            eprintln!("> REVERSE: Switching files order\n>");
         }
         results.extend(run_all_layouts(
             &f2,

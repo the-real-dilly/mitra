@@ -28,7 +28,7 @@ pub struct GeneratedPolyglot {
 
 fn dprint(opts: &BuildOptions, msg: impl AsRef<str>) {
     if opts.verbose {
-        println!("> {}", msg.as_ref());
+        eprintln!("> {}", msg.as_ref());
     }
 }
 
@@ -71,24 +71,36 @@ pub fn run_all_layouts(
 ) -> io::Result<Vec<GeneratedPolyglot>> {
     let mut results = Vec::new();
 
-    if let Some(res) = try_stack(f1, id1, fmt1, f2, id2, fmt2, sources, opts)? {
-        results.push(res);
-    }
-    if let Some(res) = try_parasite(f1, id1, fmt1, f2, id2, fmt2, sources, opts)? {
-        results.push(res);
-    }
-    if let Some(res) = try_zipper(f1, id1, fmt1, f2, id2, fmt2, sources, opts)? {
-        results.push(res);
-    }
-    if let Some(res) = try_cavity(f1, id1, fmt1, f2, id2, fmt2, sources, opts)? {
-        results.push(res);
-    }
-    if opts.overlap {
-        if let Some(res) = try_overlap_pe(f1, id1, fmt1, f2, id2, fmt2, sources, opts)? {
+    if opts.layout_enabled("S") {
+        if let Some(res) = try_stack(f1, id1, fmt1, f2, id2, fmt2, sources, opts)? {
             results.push(res);
         }
-        if let Some(res) = try_overlap(f1, id1, fmt1, f2, id2, fmt2, sources, opts)? {
+    }
+    if opts.layout_enabled("P") {
+        if let Some(res) = try_parasite(f1, id1, fmt1, f2, id2, fmt2, sources, opts)? {
             results.push(res);
+        }
+    }
+    if opts.layout_enabled("Z") {
+        if let Some(res) = try_zipper(f1, id1, fmt1, f2, id2, fmt2, sources, opts)? {
+            results.push(res);
+        }
+    }
+    if opts.layout_enabled("C") {
+        if let Some(res) = try_cavity(f1, id1, fmt1, f2, id2, fmt2, sources, opts)? {
+            results.push(res);
+        }
+    }
+    if opts.overlap {
+        if opts.layout_enabled("OR") {
+            if let Some(res) = try_overlap_pe(f1, id1, fmt1, f2, id2, fmt2, sources, opts)? {
+                results.push(res);
+            }
+        }
+        if opts.layout_enabled("O") {
+            if let Some(res) = try_overlap(f1, id1, fmt1, f2, id2, fmt2, sources, opts)? {
+                results.push(res);
+            }
         }
     }
 
@@ -175,7 +187,7 @@ pub fn try_stack(
         return Ok(None);
     }
 
-    println!(
+    eprintln!(
         "Stack: concatenation of File1 (type {}) and File2 (type {})",
         m1.short_type, m2.short_type
     );
@@ -273,7 +285,7 @@ pub fn try_cavity(
         return Ok(None);
     }
 
-    println!(
+    eprintln!(
         "Cavity: File1 (type {}) into File2 (type {})",
         m1.short_type, m2.short_type
     );
@@ -371,7 +383,7 @@ pub fn try_parasite(
         return Ok(None);
     };
 
-    println!(
+    eprintln!(
         "Parasite: hosting of File2 (type {}) in File1 (type {})",
         m2.short_type, m1.short_type
     );
@@ -459,7 +471,7 @@ pub fn try_zipper(
         return Ok(None);
     };
 
-    println!(
+    eprintln!(
         "Zipper: interleaving of File1 (type {}) and File2 (type {})",
         m1.short_type, m2.short_type
     );
@@ -569,7 +581,7 @@ pub fn try_overlap(
         sources,
         opts,
     )?;
-    println!("Generic overlapping polyglot file created.");
+    eprintln!("Generic overlapping polyglot file created.");
     Ok(Some(generated))
 }
 
@@ -883,6 +895,6 @@ pub fn try_overlap_pe(
         sources,
         opts,
     )?;
-    println!("Specific PE overlapping polyglot file created.");
+    eprintln!("Specific PE overlapping polyglot file created.");
     Ok(Some(generated))
 }
