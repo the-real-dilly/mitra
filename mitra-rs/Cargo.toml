@@ -1,0 +1,23 @@
+[package]
+name = "mitra-rs"
+version = "0.4.0"
+edition = "2024"
+description = "Streaming, 64-bit polyglot and polymock file generator in Rust (improved Mitra)"
+license = "MIT"
+
+[lib]
+name = "mitra_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mitra"
+path = "src/bin/mitra.rs"
+
+[[bin]]
+name = "mocky"
+path = "src/bin/mocky.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
